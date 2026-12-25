@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat Ball Picker</title>
+<style>
+  :root {
+    --bg: #0f0e17; --panel: #1a1826; --panel2: #232136; --line: #322f4a;
+    --text: #ecebf5; --muted: #9a97b5; --accent: #a970ff; --accent2: #ffd166;
+    --good: #3ddc97; --bad: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: grid; grid-template-columns: minmax(0, 1fr) 340px; overflow: hidden;
+  }
+  #stage { position: relative; min-width: 0; min-height: 0; }
+  #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #hint {
+    position: absolute; left: 0; right: 0; top: 18px; text-align: center;
+    color: var(--muted); font-size: 18px; pointer-events: none;
+  }
+  #hint b { color: var(--accent2); font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #winner {
+    position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%);
+    width: min(560px, calc(100% - 32px)); background: rgba(26, 24, 38, .96);
+    border: 2px solid var(--accent2); border-radius: 16px; padding: 16px 20px;
+    text-align: center; display: none; box-shadow: 0 12px 40px rgba(0,0,0,.6);
+  }
+  #winner.show { display: block; }
+  #winner .lbl { color: var(--accent2); font-size: 13px; letter-spacing: .2em; text-transform: uppercase; }
+  #winner .name { font-size: 38px; font-weight: 800; overflow-wrap: anywhere; }
+  #wchat {
+    margin: 10px 0; max-height: 96px; overflow-y: auto; text-align: left;
+    background: var(--bg); border-radius: 8px; padding: 8px 10px; font-size: 14px; color: var(--muted);
+  }
+  #wchat div { color: var(--text); overflow-wrap: anywhere; }
+  aside {
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0; padding: 16px; gap: 14px;
+  }
+  h1 { font-size: 18px; margin: 0; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  label.f { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); display: block; }
+  input[type=text] {
+    width: 100%; margin-top: 3px; background: var(--panel2); color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit;
+  }
+  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button {
+    font: inherit; font-weight: 600; color: var(--text); background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #14101f; }
+  button.big { width: 100%; padding: 14px; font-size: 18px; }
+  #status { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
+  #dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+  #dot.on { background: var(--good); } #dot.err { background: var(--bad); }
+  .count { font-size: 34px; font-weight: 800; line-height: 1; }
+  .count small { font-size: 13px; font-weight: 400; color: var(--muted); }
+  .chk { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  .sec { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
+  .list { overflow-y: auto; min-height: 0; background: var(--bg); border-radius: 8px; padding: 4px; }
+  #entrants { flex: 1; }
+  #winners { max-height: 110px; flex: none; }
+  .list .it { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 6px; font-size: 14px; }
+  .list .it:hover { background: var(--panel2); }
+  .list .sw { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .list .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list .x { border: 0; background: none; color: var(--muted); padding: 0 4px; font-size: 16px; line-height: 1; }
+  .list .x:hover { color: var(--bad); }
+  .empty { color: var(--muted); font-size: 13px; padding: 8px; }
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; grid-template-rows: 55vh 1fr; overflow: auto; }
+    aside { border-left: 0; border-top: 1px solid var(--line); }
+    #hint { top: 6px; font-size: 14px; }
+    #winner { bottom: 8px; padding: 8px 12px; }
+    #winner .lbl { font-size: 11px; }
+    #winner .name { font-size: 22px; }
+    #wchat { margin: 6px 0; max-height: 44px; padding: 5px 8px; font-size: 13px; }
+    #winner button { padding: 6px 12px; }
+  }
+</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="cv"></canvas>
+  <div id="hint">Type <b id="hintCmd">!join or !play</b> in <span id="hintChan">lirik</span>'s chat to get a ball</div>
+  <div id="winner">
+    <div class="lbl">Winner</div>
+    <div class="name" id="wname"></div>
+    <div id="wchat">Messages from the winner will show up here…</div>
+    <div class="row" style="justify-content:center">
+      <button id="dismiss" class="primary">Done</button>
+      <button id="reroll">Pick again</button>
+    </div>
+  </div>
+</main>
+
+<aside>
+  <h1>Chat Ball Picker</h1>
+
+  <div class="row">
+    <label class="f">Twitch channel<input type="text" id="chan" value="lirik" spellcheck="false"></label>
+    <label class="f">Commands<input type="text" id="cmd" value="!join, !play" spellcheck="false"></label>
+  </div>
+  <div class="row">
+    <button id="connect">Reconnect</button>
+    <div id="status"><span id="dot"></span><span id="stext">Not connected</span></div>
+  </div>
+
+  <div class="row" style="justify-content:space-between">
+    <div class="count"><span id="count">0</span> <small>balls</small></div>
+    <button id="toggle">Close entries</button>
+  </div>
+
+  <button id="pick" class="primary big" disabled>Pick a ball</button>
+  <label class="chk"><input type="checkbox" id="removeWinner" checked> Remove winner's ball after picking</label>
+
+  <div class="row" style="justify-content:space-between">
+    <span class="sec">Entrants</span>
+    <span class="row">
+      <button id="test" title="Add 25 fake entrants to try it out">+ Test balls</button>
+      <button id="clear">Clear</button>
+    </span>
+  </div>
+  <div class="list" id="entrants"><div class="empty">Nobody has joined yet.</div></div>
+
+  <span class="sec">Winners</span>
+  <div class="list" id="winners"><div class="empty">No winners yet.</div></div>
+</aside>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+/* ---------- state ---------- */
+const R = 300;                    // drum radius in world units
+const balls = [];                 // {login, name, color, x, y, vx, vy, r}
+const byLogin = new Map();
+const winners = [];
+let entriesOpen = true;
+let phase = 'idle';               // idle | mixing | reveal
+let phaseT = 0;
+let picked = null;                // ball being revealed
+let revealFrom = null;
+
+/* ---------- entrants ---------- */
+function hashHue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
+
+function addEntrant(login, name, color, silent) {
+  login = login.toLowerCase();
+  if (byLogin.has(login)) return false;
+  const a = Math.random() * Math.PI * 2, d = Math.random() * R * 0.5;
+  const b = {
+    login, name: name || login,
+    color: /^#[0-9a-f]{6}$/i.test(color || '') ? color : `hsl(${hashHue(login)} 70% 60%)`,
+    x: Math.cos(a) * d, y: -R * 0.55 + Math.sin(a) * d * 0.4,
+    vx: (Math.random() - 0.5) * 200, vy: 0, r: 4,
+  };
+  balls.push(b); byLogin.set(login, b);
+  if (!silent) { addRow(b); refreshUI(); save(); }
+  return true;
+}
+
+function removeEntrant(login) {
+  const b = byLogin.get(login); if (!b) return;
+  byLogin.delete(login);
+  balls.splice(balls.indexOf(b), 1);
+  document.querySelector(`#entrants [data-login="${CSS.escape(login)}"]`)?.remove();
+  refreshUI(); save();
+}
+
+const MAX_ROWS = 300;
+function addRow(b) {
+  const list = $('entrants');
+  list.querySelector('.empty')?.remove();
+  const it = document.createElement('div'); it.className = 'it'; it.dataset.login = b.login;
+  const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = b.color;
+  const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = b.name;
+  const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.title = 'Remove';
+  x.onclick = () => { if (phase === 'idle') removeEntrant(b.login); };
+  it.append(sw, nm, x);
+  list.prepend(it);
+  while (list.children.length > MAX_ROWS) list.lastChild.remove();
+}
+
+function rebuildList() {
+  const list = $('entrants'); list.textContent = '';
+  for (const b of balls.slice(-MAX_ROWS)) addRow(b);
+  if (!balls.length) list.innerHTML = '<div class="empty">Nobody has joined yet.</div>';
+}
+
+function renderWinners() {
+  const list = $('winners'); list.textContent = '';
+  if (!winners.length) { list.innerHTML = '<div class="empty">No winners yet.</div>'; return; }
+  winners.forEach((w, i) => {
+    const it = document.createElement('div'); it.className = 'it';
+    const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = w.color;
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = `${winners.length - i}. ${w.name}`;
+    it.append(sw, nm); list.append(it);
+  });
+}
+
+function refreshUI() {
+  $('count').textContent = balls.length;
+  $('pick').disabled = phase !== 'idle' || balls.length === 0;
+  $('pick').textContent = phase === 'mixing' ? 'Mixing…' : 'Pick a ball';
+  $('toggle').textContent = entriesOpen ? 'Close entries' : 'Open entries';
+  $('hint').style.display = phase === 'idle' ? '' : 'none';
+  $('hint').style.opacity = entriesOpen ? 1 : .5;
+  $('hintCmd').textContent = commands().join(' or ');
+  $('hintChan').textContent = channel() || '…';
+  if (!balls.length && !$('entrants').children.length)
+    $('entrants').innerHTML = '<div class="empty">Nobody has joined yet.</div>';
+}
+
+/* ---------- persistence (survives an accidental refresh) ---------- */
+let saveTimer = 0;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem('chat-ball-picker', JSON.stringify({
+        chan: $('chan').value, cmd: $('cmd').value, winners,
+        entrants: balls.map(b => [b.login, b.name, b.color]),
+      }));
+    } catch {}
+  }, 500);
+}
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem('chat-ball-picker') || 'null'); if (!s) return;
+    if (s.chan) $('chan').value = s.chan;
+    if (s.cmd && s.cmd.trim() !== '!join') $('cmd').value = s.cmd;
+    for (const w of s.winners || []) winners.push(w);
+    for (const [l, n, c] of s.entrants || []) addEntrant(l, n, c, true);
+  } catch {}
+}
+
+/* ---------- Twitch chat (anonymous, read-only) ---------- */
+const channel = () => $('chan').value.trim().replace(/^#/, '').toLowerCase();
+const commands = () => { const c = $('cmd').value.toLowerCase().split(/[\s,]+/).filter(Boolean); return c.length ? c : ['!join', '!play']; };
+let ws = null, retry = 0, retryTimer = 0, joined = '';
+
+function setStatus(kind, text) { $('dot').className = kind; $('stext').textContent = text; }
+
+function connect() {
+  clearTimeout(retryTimer);
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  const chan = channel();
+  if (!/^\w{1,25}$/.test(chan)) { setStatus('err', 'Enter a valid channel name'); return; }
+  setStatus('', `Connecting to #${chan}…`);
+  const sock = ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
+  sock.onopen = () => {
+    sock.send('CAP REQ :twitch.tv/tags');
+    sock.send('NICK justinfan' + Math.floor(10000 + Math.random() * 80000));
+    sock.send('JOIN #' + chan);
+  };
+  sock.onmessage = ev => { for (const line of ev.data.split('\r\n')) if (line) onLine(sock, line, chan); };
+  sock.onclose = () => {
+    if (ws !== sock) return;
+    const wait = Math.min(30, 2 ** retry++);
+    setStatus('err', `Disconnected — retrying in ${wait}s`);
+    retryTimer = setTimeout(connect, wait * 1000);
+  };
+  sock.onerror = () => {};
+}
+
+function onLine(sock, line, chan) {
+  if (line.startsWith('PING')) { sock.send('PONG :tmi.twitch.tv'); return; }
+  const tags = {};
+  if (line[0] === '@') {
+    const sp = line.indexOf(' ');
+    for (const kv of line.slice(1, sp).split(';')) { const i = kv.indexOf('='); tags[kv.slice(0, i)] = kv.slice(i + 1); }
+    line = line.slice(sp + 1);
+  }
+  if (/^:\S+ (366|ROOMSTATE) /.test(line) || / JOIN #/.test(line)) {
+    retry = 0; joined = chan; setStatus('on', `Listening to #${chan}`); return;
+  }
+  const m = line.match(/^:([^! ]+)!\S+ PRIVMSG #\S+ :(.*)$/);
+  if (!m) return;
+  const login = m[1].toLowerCase(), text = m[2].trim();
+  const name = (tags['display-name'] || '').replace(/\\s/g, ' ').trim() || m[1];
+
+  if (picked && picked.login === login) {
+    const box = $('wchat');
+    if (!box.dataset.live) { box.textContent = ''; box.dataset.live = '1'; }
+    const d = document.createElement('div'); d.textContent = text; box.append(d); box.scrollTop = box.scrollHeight;
+  }
+  if (entriesOpen && commands().includes(text.toLowerCase().split(/\s+/)[0])) addEntrant(login, name, tags.color);
+}
+
+/* ---------- picking ---------- */
+function randInt(n) {            // unbiased, crypto-backed
+  const lim = Math.floor(0x100000000 / n) * n; const a = new Uint32Array(1);
+  do crypto.getRandomValues(a); while (a[0] >= lim);
+  return a[0] % n;
+}
+
+function startPick() {
+  if (phase !== 'idle' || !balls.length) return;
+  phase = 'mixing'; phaseT = 0; refreshUI();
+}
+
+function reveal() {
+  picked = balls[randInt(balls.length)];
+  revealFrom = { x: picked.x, y: picked.y, r: picked.r };
+  phase = 'reveal'; phaseT = 0;
+  winners.unshift({ login: picked.login, name: picked.name, color: picked.color });
+  renderWinners();
+  $('wname').textContent = picked.name;
+  const box = $('wchat'); box.textContent = 'Messages from the winner will show up here…'; delete box.dataset.live;
+  $('winner').classList.add('show');
+  refreshUI(); save();
+}
+
+function dismiss(again) {
+  if (phase !== 'reveal') return;
+  const p = picked; picked = null; phase = 'idle';
+  $('winner').classList.remove('show');
+  if ($('removeWinner').checked) removeEntrant(p.login);
+  else { p.x = 0; p.y = 0; p.vx = 0; p.vy = 0; p.r = targetR(); }
+  refreshUI();
+  if (again) startPick();
+}
+
+/* ---------- physics ---------- */
+const targetR = () => Math.max(2.5, Math.min(34, R * Math.sqrt(0.42 / Math.max(1, balls.length))));
+let head = new Int32Array(0), next = new Int32Array(0);
+
+function step(dt) {
+  const n = balls.length; if (!n) return;
+  const tr = targetR(), mixing = phase === 'mixing';
+  let maxR = 0;
+  for (const b of balls) {
+    if (b === picked) continue;
+    b.r += (tr - b.r) * Math.min(1, dt * 6);
+    if (b.r > maxR) maxR = b.r;
+    b.vy += 1100 * dt;
+    if (mixing) {
+      b.vx += (-b.y * 9 + (Math.random() - 0.5) * 5000) * dt;
+      b.vy += (b.x * 9 + (Math.random() - 0.5) * 5000) * dt;
+      if (b.y > R * 0.25) b.vy -= 4200 * dt * (1 - Math.abs(b.x) / R);
+    } else { b.vx *= 0.995; b.vy *= 0.995; }
+    const sp = Math.hypot(b.vx, b.vy); if (sp > 1300) { b.vx *= 1300 / sp; b.vy *= 1300 / sp; }
+    b.x += b.vx * dt; b.y += b.vy * dt;
+  }
+
+  // ball-ball collisions on a uniform grid
+  const cell = Math.max(6, maxR * 2), cols = Math.ceil(2 * R / cell) + 2;
+  if (head.length < cols * cols) head = new Int32Array(cols * cols);
+  if (next.length < n) next = new Int32Array(n * 2);
+  head.fill(-1, 0, cols * cols);
+  const cix = v => Math.max(0, Math.min(cols - 1, Math.floor((v + R) / cell) + 1));
+  for (let i = 0; i < n; i++) {
+    const b = balls[i]; if (b === picked) continue;
+    const c = cix(b.x) + cix(b.y) * cols; next[i] = head[c]; head[c] = i;
+  }
+  const e = mixing ? 0.8 : 0.35;
+  for (let i = 0; i < n; i++) {
+    const a = balls[i]; if (a === picked) continue;
+    const cx = cix(a.x), cy = cix(a.y);
+    for (let gy = Math.max(0, cy - 1); gy <= Math.min(cols - 1, cy + 1); gy++)
+      for (let gx = Math.max(0, cx - 1); gx <= Math.min(cols - 1, cx + 1); gx++)
+        for (let j = head[gx + gy * cols]; j !== -1; j = next[j]) {
+          if (j <= i) continue;
+          const b = balls[j];
+          let dx = b.x - a.x, dy = b.y - a.y; const min = a.r + b.r, d2 = dx * dx + dy * dy;
+          if (d2 >= min * min) continue;
+          let d = Math.sqrt(d2);
+          if (d < 1e-4) { dx = 1; dy = 0; d = 1; }
+          const nx = dx / d, ny = dy / d, push = (min - d) * 0.5;
+          a.x -= nx * push; a.y -= ny * push; b.x += nx * push; b.y += ny * push;
+          const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+          if (rv < 0) { const k = -(1 + e) * rv * 0.5; a.vx -= nx * k; a.vy -= ny * k; b.vx += nx * k; b.vy += ny * k; }
+        }
+  }
+
+  // drum wall
+  for (const b of balls) {
+    if (b === picked) continue;
+    const d = Math.hypot(b.x, b.y), lim = R - b.r;
+    if (d > lim) {
+      const nx = b.x / d, ny = b.y / d;
+      b.x = nx * lim; b.y = ny * lim;
+      const vn = b.vx * nx + b.vy * ny;
+      if (vn > 0) { b.vx -= (1 + (mixing ? 0.85 : 0.4)) * vn * nx; b.vy -= (1 + (mixing ? 0.85 : 0.4)) * vn * ny; }
+    }
+  }
+}
+
+/* ---------- rendering ---------- */
+const cv = $('cv'), ctx = cv.getContext('2d');
+let W = 0, H = 0, scale = 1;
+function resize() {
+  const dpr = window.devicePixelRatio || 1, r = cv.getBoundingClientRect();
+  W = r.width; H = r.height; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  scale = Math.max(0.1, Math.min(W, H) / 2 / (R + 26));
+}
+new ResizeObserver(resize).observe(cv);
+
+function drawBall(b, x, y, r, big) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = b.color; ctx.fill();
+  if (r >= 7) {
+    ctx.beginPath(); ctx.arc(x - r * 0.3, y - r * 0.32, r * 0.42, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fill();
+    ctx.lineWidth = Math.max(1, r * 0.06); ctx.strokeStyle = 'rgba(0,0,0,.35)';
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+  }
+  if (r >= 13) {
+    let fs = big ? r * 0.36 : Math.min(r * 0.6, 15);
+    ctx.font = `700 ${fs}px system-ui, sans-serif`;
+    const max = r * 1.75, w = ctx.measureText(b.name).width;
+    let label = b.name;
+    if (w > max) {
+      fs *= max / w;
+      if (fs < 8 && !big) { fs = 8; ctx.font = `700 8px system-ui, sans-serif`; while (label.length > 2 && ctx.measureText(label + '…').width > max) label = label.slice(0, -1); label += '…'; }
+      else ctx.font = `700 ${fs}px system-ui, sans-serif`;
+    }
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = Math.max(2, fs * 0.22); ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.lineJoin = 'round';
+    ctx.strokeText(label, x, y); ctx.fillStyle = '#fff'; ctx.fillText(label, x, y);
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(scale, scale);
+
+  const g = ctx.createRadialGradient(0, -R * 0.3, R * 0.1, 0, 0, R);
+  g.addColorStop(0, '#2a2742'); g.addColorStop(1, '#15131f');
+  ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+
+  for (const b of balls) if (b !== picked) drawBall(b, b.x, b.y, b.r, false);
+
+  ctx.beginPath(); ctx.arc(0, 0, R + 6, 0, Math.PI * 2);
+  ctx.lineWidth = 12; ctx.strokeStyle = phase === 'mixing' ? '#a970ff' : '#3a3658'; ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, R - 14, Math.PI * 1.1, Math.PI * 1.45);
+  ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(255,255,255,.1)'; ctx.stroke();
+
+  if (picked) {
+    const t = Math.min(1, phaseT / 0.9), k = 1 - Math.pow(1 - t, 3);
+    ctx.fillStyle = `rgba(10,9,16,${0.72 * k})`; ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+    const x = revealFrom.x * (1 - k), y = revealFrom.y * (1 - k) + (-R * 0.22) * k;
+    const r = revealFrom.r + (R * 0.5 - revealFrom.r) * k;
+    // rays
+    ctx.save(); ctx.translate(x, y); ctx.rotate(phaseT * 0.5); ctx.globalAlpha = 0.16 * k; ctx.fillStyle = '#ffd166';
+    for (let i = 0; i < 12; i++) { ctx.rotate(Math.PI / 6); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-r * 0.22, -r * 1.7); ctx.lineTo(r * 0.22, -r * 1.7); ctx.fill(); }
+    ctx.restore();
+    drawBall(picked, x, y, r, true);
+  }
+  ctx.restore();
+}
+
+/* ---------- loop ---------- */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000); last = now;
+  phaseT += dt;
+  step(dt / 2); step(dt / 2);
+  if (phase === 'mixing' && phaseT > 4) reveal();
+  draw();
+  requestAnimationFrame(frame);
+}
+
+/* ---------- wiring ---------- */
+$('pick').onclick = startPick;
+$('dismiss').onclick = () => dismiss(false);
+$('reroll').onclick = () => dismiss(true);
+$('toggle').onclick = () => { entriesOpen = !entriesOpen; refreshUI(); };
+$('connect').onclick = () => { retry = 0; connect(); };
+$('chan').onchange = () => { retry = 0; connect(); refreshUI(); save(); };
+$('chan').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+$('cmd').oninput = () => { refreshUI(); save(); };
+$('clear').onclick = () => {
+  if (phase !== 'idle' || !balls.length || !confirm(`Remove all ${balls.length} balls?`)) return;
+  balls.length = 0; byLogin.clear(); rebuildList(); refreshUI(); save();
+};
+$('test').onclick = () => {
+  const base = balls.length;
+  for (let i = 1; i <= 25; i++) addEntrant('test_viewer_' + (base + i), 'TestViewer' + (base + i));
+};
+
+load(); rebuildList(); renderWinners(); refreshUI(); resize();
+connect();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
