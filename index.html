@@ -441,7 +441,7 @@ if (renderer) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.95;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture;   // studio lighting for reflections
   pmrem.dispose();
@@ -484,15 +484,16 @@ const shine = new THREE.Mesh(glassGeo, new THREE.MeshPhysicalMaterial({
 }));
 shine.renderOrder = 4; scene.add(shine);
 
-/* names are printed into one shared texture atlas; each ball samples its own cell as a white band */
-const A_COLS = 16, A_ROWS = 32, CELL_W = 256, CELL_H = 64, MAX_NAMES = A_COLS * A_ROWS, BAND = 0.25;
-const atlasCanvas = document.createElement('canvas'); atlasCanvas.width = A_COLS * CELL_W; atlasCanvas.height = A_ROWS * CELL_H;
+/* Names are printed into one shared texture atlas; each ball samples its own cell as a white band.
+   The atlas is re-laid-out with smaller cells as more people join, so every ball always carries its name. */
+const ATLAS_W = 4096, ATLAS_H = 2048, BAND = 0.25;
+const TIERS = [[16, 32], [32, 64], [64, 128], [128, 256]];      // cols x rows: 512, 2048, 8192, 32768 names
+const atlasCanvas = document.createElement('canvas'); atlasCanvas.width = ATLAS_W; atlasCanvas.height = ATLAS_H;
 const actx = atlasCanvas.getContext('2d');
-actx.fillStyle = '#000'; actx.fillRect(0, 0, atlasCanvas.width, atlasCanvas.height);
 const atlas = new THREE.CanvasTexture(atlasCanvas);
-atlas.anisotropy = 4;
-const freeSlots = Array.from({ length: MAX_NAMES }, (_, i) => MAX_NAMES - 1 - i);
-let atlasDirty = false, atlasAt = 0, slotsDirty = true;
+atlas.format = THREE.RedFormat; atlas.anisotropy = 4;           // one channel is enough for a text mask
+const uGrid = { value: new THREE.Vector2(16, 32) };
+let tier = -1, aCols = 16, aRows = 32, freeSlots = [], atlasDirty = false, atlasAt = 0, slotsDirty = true;
 
 function fitText(c, name, w, h, weight, widest = 0.66) {
   let fs = h * 0.74; c.font = `${weight} ${fs}px system-ui, "Segoe UI", Roboto, sans-serif`;
@@ -500,34 +501,46 @@ function fitText(c, name, w, h, weight, widest = 0.66) {
   if (tw > max) { fs *= max / tw; c.font = `${weight} ${fs}px system-ui, "Segoe UI", Roboto, sans-serif`; }
   c.textAlign = 'center'; c.textBaseline = 'middle';
 }
-function claimSlot(b) {
-  b.slot = freeSlots.length ? freeSlots.pop() : -1; slotsDirty = true;
-  if (b.slot < 0) return;
-  const x = (b.slot % A_COLS) * CELL_W, y = Math.floor(b.slot / A_COLS) * CELL_H;
-  actx.fillStyle = '#000'; actx.fillRect(x, y, CELL_W, CELL_H);
-  fitText(actx, b.name, CELL_W, CELL_H, 800);
-  actx.fillStyle = '#fff'; actx.fillText(b.name, x + CELL_W / 2, y + CELL_H / 2 + 2);
+function drawCell(b) {
+  const cw = ATLAS_W / aCols, ch = ATLAS_H / aRows;
+  const x = (b.slot % aCols) * cw, y = Math.floor(b.slot / aCols) * ch;
+  actx.fillStyle = '#000'; actx.fillRect(x, y, cw, ch);
+  fitText(actx, b.name, cw, ch, 800);
+  actx.fillStyle = '#fff'; actx.fillText(b.name, x + cw / 2, y + ch / 2 + ch / 32);
   atlasDirty = true;
 }
+function setTier(t) {
+  tier = t; [aCols, aRows] = TIERS[t]; uGrid.value.set(aCols, aRows);
+  actx.fillStyle = '#000'; actx.fillRect(0, 0, ATLAS_W, ATLAS_H);
+  freeSlots = Array.from({ length: aCols * aRows }, (_, i) => aCols * aRows - 1 - i);
+  for (const b of balls) { b.slot = freeSlots.pop(); drawCell(b); }
+  atlasDirty = slotsDirty = true;
+}
+function claimSlot(b) {
+  if (!freeSlots.length && tier < TIERS.length - 1) setTier(tier + 1);   // re-lays out the existing balls with smaller cells
+  b.slot = freeSlots.length ? freeSlots.pop() : -1; slotsDirty = true;
+  if (b.slot >= 0) drawCell(b);
+}
 function freeSlot(b) { if (b.slot >= 0) freeSlots.push(b.slot); b.slot = -1; slotsDirty = true; }
+setTier(0);
 
 const ballMat = new THREE.MeshPhysicalMaterial({ roughness: 0.2, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.06 });
 ballMat.onBeforeCompile = sh => {
-  sh.uniforms.uAtlas = { value: atlas };
+  sh.uniforms.uAtlas = { value: atlas }; sh.uniforms.uGrid = uGrid;
   sh.vertexShader = sh.vertexShader
     .replace('#include <common>', '#include <common>\nattribute float aSlot;\nvarying float vSlot;\nvarying vec2 vBallUv;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSlot = aSlot; vBallUv = uv;');
   sh.fragmentShader = sh.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform sampler2D uAtlas;\nvarying float vSlot;\nvarying vec2 vBallUv;')
+    .replace('#include <common>', '#include <common>\nuniform sampler2D uAtlas;\nuniform vec2 uGrid;\nvarying float vSlot;\nvarying vec2 vBallUv;')
     .replace('#include <color_fragment>', `#include <color_fragment>
       {
         float bv = (vBallUv.y - 0.5) / ${BAND.toFixed(2)} + 0.5;
         if (vSlot > -0.5 && bv > 0.0 && bv < 1.0) {
           float slot = floor(vSlot + 0.5);
-          vec2 cell = vec2(mod(slot, ${A_COLS}.0), floor(slot / ${A_COLS}.0));
+          vec2 cell = vec2(mod(slot, uGrid.x), floor(slot / uGrid.x));
           vec2 inCell = vec2(fract(vBallUv.x * 2.0), 1.0 - bv);
-          vec2 auv = vec2((cell.x + inCell.x) / ${A_COLS}.0, 1.0 - (cell.y + inCell.y) / ${A_ROWS}.0);
-          vec2 g = vec2(vBallUv.x * 2.0 / ${A_COLS}.0, vBallUv.y / (${BAND.toFixed(2)} * ${A_ROWS}.0));
+          vec2 auv = vec2((cell.x + inCell.x) / uGrid.x, 1.0 - (cell.y + inCell.y) / uGrid.y);
+          vec2 g = vec2(vBallUv.x * 2.0 / uGrid.x, vBallUv.y / (${BAND.toFixed(2)} * uGrid.y));
           float ink = textureGrad(uAtlas, auv, dFdx(g), dFdy(g)).r;
           float edge = smoothstep(0.0, 0.05, bv) * smoothstep(1.0, 0.95, bv);
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.93), vec3(0.03), ink), edge);
@@ -663,7 +676,7 @@ $('chan').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 $('cmd').oninput = () => { refreshUI(); save(); };
 $('clear').onclick = () => {
   if (phase !== 'idle' || !balls.length || !confirm(`Remove all ${balls.length} balls?`)) return;
-  balls.forEach(freeSlot); balls.length = 0; byLogin.clear(); rebuildList(); refreshUI(); save();
+  balls.length = 0; byLogin.clear(); setTier(0); rebuildList(); refreshUI(); save();
 };
 $('test').onclick = () => {
   const base = balls.length;
